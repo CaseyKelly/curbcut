@@ -24,6 +24,7 @@ import { scoreBuilds, type BuildCheck } from '../scorers/build.ts';
 import { scanPages, scoreResolved, type Page } from '../scorers/resolved.ts';
 import { scoreScoped } from '../scorers/scoped.ts';
 import { referenceFixer, rescoreFixer, type Fixer } from './fixers.ts';
+import type { LiveFixer } from './live.ts';
 import { applyDiff } from './patch.ts';
 import {
   RunReport,
@@ -50,6 +51,7 @@ const { values } = parseArgs({
 
 let mode: RunMode;
 let fixer: Fixer;
+let llmMode: LiveFixer['llmMode'] | undefined;
 if ([values.reference, values.rescore !== undefined, values.replay].filter(Boolean).length > 1) {
   console.error('Use only one of --reference, --rescore and --replay.');
   process.exit(2);
@@ -82,6 +84,7 @@ if ([values.reference, values.rescore !== undefined, values.replay].filter(Boole
       `Live fixer: ${live.model}, prompt ${live.promptVersion}, LLM_MODE=${live.llmMode}${spend}`,
     );
     fixer = live;
+    llmMode = live.llmMode;
   } catch (e) {
     console.error(`Can't start the live fixer: ${(e as Error).message}`);
     process.exit(2);
@@ -269,6 +272,7 @@ const report = RunReport.parse({
   model: fixer.model,
   promptVersion: fixer.promptVersion,
   axeVersion,
+  llmMode,
   spentUsd: work.reduce((sum, w) => sum + w.spentUsd, 0),
   totals: totals(records),
   cases: records,
