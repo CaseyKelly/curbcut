@@ -10,3 +10,4 @@ fixtures/sample-site/index.html
 packages/db/drizzle
 packages/evals/.eval-tmp
 packages/evals/reports
+packages/evals/recordings

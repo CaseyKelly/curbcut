@@ -61,6 +61,12 @@ export const RunReport = z.strictObject({
   /** Whether the judge (d) was asked for, which changes what a fix case needs to pass. */
   judged: z.boolean().optional(),
   /**
+   * How a live run's LLM calls were served, so a replayed run can be told
+   * apart from one that called the API (#13). Absent for reference and
+   * rescore runs, and in reports written before it existed.
+   */
+  llmMode: z.enum(['live', 'record', 'replay']).optional(),
+  /**
    * Money the run actually spent, which is what counts toward the monthly
    * budget (#16). Unlike `totals.costUsd`, it's 0 for replayed calls.
    * Optional so older reports still parse; a report without it can't be saved.
@@ -180,7 +186,7 @@ export function summaryLines(report: RunReport): string[] {
 
   const t = report.totals;
   const out = [
-    `Eval run (${report.mode}): dataset v${report.datasetVersion}, model ${report.model}, prompt ${report.promptVersion}` +
+    `Eval run (${report.mode}${report.llmMode ? `, LLM_MODE=${report.llmMode}` : ''}): dataset v${report.datasetVersion}, model ${report.model}, prompt ${report.promptVersion}` +
       (report.axeVersion ? `, axe ${report.axeVersion}` : '') +
       (report.judged ? ', judged' : ''),
     '',

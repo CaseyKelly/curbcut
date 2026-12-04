@@ -6,6 +6,7 @@
 //   npm run evals -- --reference          harness self-check: every case should pass
 //   npm run evals -- --rescore <report>   re-score a saved run for free
 //   npm run evals -- --judge              also score fixes with the judge (LLM_MODE applies)
+//   npm run evals -- --replay             run proposeFix on recorded responses, for free
 //   npm run evals -- --case <id> ...      only these cases
 //   npm run evals -- --out <path>         where to write the report
 //
@@ -15,7 +16,8 @@
 //
 // Without --reference or --rescore it runs the live fixer, which calls
 // proposeFix from @curbcut/agent (#9). LLM_MODE picks live, record or replay
-// (the default outside production); see live.ts. Needs Chromium:
+// (the default outside production); see live.ts. --replay forces replay,
+// for the judge too, whatever LLM_MODE says. Needs Chromium:
 // `npx playwright install chromium`.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -32,6 +34,7 @@ import { scoreScoped } from '../scorers/scoped.ts';
 import { referenceFixer, rescoreFixer, type Fixer } from './fixers.ts';
 import type { UsageLedger } from '@curbcut/agent';
 import { createCallGuard, createEvalLLM, type EvalLLM } from './llm.ts';
+import type { LiveFixer } from './live.ts';
 import { applyDiff } from './patch.ts';
 import {
   JUDGE_PASS_SCORE,
@@ -52,6 +55,7 @@ const { values } = parseArgs({
     reference: { type: 'boolean', default: false },
     rescore: { type: 'string' },
     judge: { type: 'boolean', default: false },
+    replay: { type: 'boolean', default: false },
     case: { type: 'string', multiple: true },
     out: { type: 'string' },
   },
@@ -61,8 +65,9 @@ let mode: RunMode;
 let fixer: Fixer;
 /** The live fixer's ledger, which the judge shares so one guard sees all the run's spend. */
 let liveLedger: UsageLedger | undefined;
-if (values.reference && values.rescore) {
-  console.error('Use --reference or --rescore, not both.');
+let llmMode: LiveFixer['llmMode'] | undefined;
+if ([values.reference, values.rescore !== undefined, values.replay].filter(Boolean).length > 1) {
+  console.error('Use only one of --reference, --rescore and --replay.');
   process.exit(2);
 } else if (values.reference) {
   mode = 'reference';
@@ -83,6 +88,7 @@ if (values.reference && values.rescore) {
     const live = await liveFixer({
       runId: `eval-${new Date().toISOString()}`,
       recordingsDir: join(evalsRoot, 'recordings'),
+      mode: values.replay ? 'replay' : undefined,
     });
     const spend =
       live.priorSpendUsd === undefined
@@ -93,6 +99,7 @@ if (values.reference && values.rescore) {
     );
     fixer = live;
     liveLedger = live.ledger;
+    llmMode = live.llmMode;
   } catch (e) {
     console.error(`Can't start the live fixer: ${(e as Error).message}`);
     process.exit(2);
@@ -104,7 +111,7 @@ if (values.reference && values.rescore) {
 let llm: EvalLLM | undefined;
 if (values.judge) {
   try {
-    llm = createEvalLLM({ ledger: liveLedger });
+    llm = createEvalLLM({ ledger: liveLedger, mode: values.replay ? 'replay' : undefined });
   } catch (e) {
     console.error(`Can't run the judge: ${(e as Error).message}`);
     process.exit(2);
@@ -343,6 +350,7 @@ const report = RunReport.parse({
   promptVersion: fixer.promptVersion,
   axeVersion,
   judged: values.judge,
+  llmMode,
   // The fixer's and the judge's real spend: what the budget counts once saved.
   spentUsd: work.reduce((sum, w) => sum + w.spentUsd + w.judgeSpentUsd, 0),
   totals: totals(records),

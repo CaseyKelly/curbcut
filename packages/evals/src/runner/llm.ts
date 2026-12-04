@@ -16,6 +16,7 @@ import {
   RefusalError,
   StructuredOutputError,
   type CallContext,
+  type LLMMode,
   type LLMProvider,
   type SendMessage,
   type UsageLedger,
@@ -43,14 +44,16 @@ export interface EvalLLMOptions {
    * DATABASE_URL is set.
    */
   ledger?: UsageLedger;
+  /** Overrides `LLM_MODE`, as the runner's `--replay` does, so a forced replay never spends. */
+  mode?: LLMMode;
   /** Replaces the Anthropic client. For tests. */
   send?: SendMessage;
 }
 
-export function createEvalLLM({ ledger: shared, send }: EvalLLMOptions = {}): EvalLLM {
+export function createEvalLLM({ ledger: shared, mode, send }: EvalLLMOptions = {}): EvalLLM {
   if (shared) {
     return {
-      provider: createProvider({ ledger: shared, send }),
+      provider: createProvider({ ledger: shared, mode, send }),
       context: { runId: randomUUID() },
       close: () => Promise.resolve(),
     };
@@ -76,7 +79,7 @@ export function createEvalLLM({ ledger: shared, send }: EvalLLMOptions = {}): Ev
     },
   };
   return {
-    provider: createProvider({ ledger, send }),
+    provider: createProvider({ ledger, mode, send }),
     context: { runId: randomUUID() },
     close: async () => {
       await db?.$client.end();
