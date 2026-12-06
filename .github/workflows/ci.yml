@@ -82,6 +82,10 @@ jobs:
       # Harness self-check, for free: fails if a case's input stops reproducing
       # its issue, or a reference fix stops passing (#13).
       - run: npm run evals -- --reference
+      # Replay tier (#17): proposeFix on the committed recordings, for free and
+      # with no API key. Fails if a case has no recording, i.e. a prompt, model
+      # or case input changed without re-recording.
+      - run: npm run evals -- --replay
 
   # The worker image must keep building (#5). Built, not pushed: deploys go
   # through `fly deploy`.

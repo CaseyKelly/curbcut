@@ -1,6 +1,13 @@
 import type { EvalResult, EvalScores, PatchOutcome } from '@curbcut/core';
 import { describe, expect, it } from 'vitest';
-import { passed, percentile, totals, type CaseRecord } from './report';
+import {
+  passed,
+  percentile,
+  summaryLines,
+  totals,
+  type CaseRecord,
+  type RunReport,
+} from './report';
 
 const base = {
   caseId: 'c',
@@ -79,5 +86,38 @@ describe('totals', () => {
     });
     expect(t.costUsd).toBeCloseTo(0.03);
     expect(t.passRate).toBeCloseTo(1 / 3);
+  });
+});
+
+describe('summaryLines', () => {
+  const report = (spentUsd?: number): RunReport => {
+    const cases: CaseRecord[] = [
+      {
+        result: { ...result('fix', ok), costUsd: 0.17 },
+        pass: true,
+        expectedOutcome: 'fix',
+        category: 'forms',
+        notes: [],
+      },
+    ];
+    return {
+      createdAt: '2026-12-05T00:00:00.000Z',
+      mode: 'live',
+      datasetVersion: 1,
+      model: 'm',
+      promptVersion: 'p',
+      ...(spentUsd !== undefined && { spentUsd }),
+      totals: totals(cases),
+      cases,
+    };
+  };
+  const costLine = (r: RunReport) => summaryLines(r).find((l) => l.startsWith('Cost'));
+
+  it("tells a replay's recorded cost from what it spent (#17)", () => {
+    expect(costLine(report(0))).toBe('Cost         $0.1700 at current prices, $0.0000 spent');
+  });
+
+  it('leaves spent out when the report has none', () => {
+    expect(costLine(report())).toBe('Cost         $0.1700 at current prices');
   });
 });

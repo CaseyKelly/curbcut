@@ -121,6 +121,8 @@ type Work = {
 
 // 1. Propose. Cases run one at a time so latency isn't skewed by contention.
 const work: Work[] = [];
+/** Cases with no recording: under --replay, the recordings are stale (#17). */
+const replayMisses: string[] = [];
 for (const loaded of cases) {
   const { case: c, dir } = loaded;
   const input = readFileSync(join(dir, 'input', c.filePath), 'utf8');
@@ -141,6 +143,7 @@ for (const loaded of cases) {
     w.latencyMs = r.latencyMs ?? Math.round(performance.now() - started);
     if ('error' in r) {
       w.error = r.error;
+      if (r.replayMiss) replayMisses.push(c.id);
     } else {
       const parsed = PatchProposal.safeParse(r.proposal);
       if (parsed.success) w.proposal = parsed.data;
@@ -289,4 +292,15 @@ const shown = relative(cwd, out);
 console.log(`\nReport: ${shown.startsWith('..') ? out : shown}`);
 
 // The reference fixer is a self-check: any failure is a harness or dataset bug.
-process.exit(mode === 'reference' && report.totals.passed < report.totals.cases ? 1 : 0);
+if (mode === 'reference' && report.totals.passed < report.totals.cases) process.exit(1);
+// CI's replay tier (#17): a case with no recording means a change to a prompt,
+// the fix model or a case's input wasn't re-recorded. Scored failures don't
+// fail this step; the threshold gates judge those.
+if (values.replay && replayMisses.length > 0) {
+  console.error(
+    `\n${replayMisses.length} case(s) have no recording: ${replayMisses.join(', ')}.\n` +
+      'Re-record in this PR: delete packages/evals/recordings, run LLM_MODE=record npm run evals, and commit what it writes.',
+  );
+  process.exit(1);
+}
+process.exit(0);
