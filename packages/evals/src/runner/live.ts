@@ -22,6 +22,7 @@ import {
   createProvider,
   monthToDateSpendUsd,
   proposeFix,
+  ReplayMissError,
   type LLMMode,
   type UsageLedger,
 } from '@curbcut/agent';
@@ -97,6 +98,7 @@ export async function liveFixer({
           error: (e as Error).message || String(e),
           costUsd: sum((u) => u.recordedCostUsd),
           spentUsd: sum((u) => u.costUsd),
+          ...(e instanceof ReplayMissError && { replayMiss: true as const }),
         };
       }
     },

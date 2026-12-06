@@ -125,6 +125,7 @@ describe('liveFixer', () => {
       expect(r).toMatchObject({
         error: expect.stringContaining('No recorded LLM response') as string,
         costUsd: 0,
+        replayMiss: true,
       });
       expect(r.spentUsd).toBe(0);
     } finally {

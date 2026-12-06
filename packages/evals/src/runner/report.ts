@@ -162,7 +162,10 @@ export function summaryLines(report: RunReport): string[] {
     ...Object.entries(t.byExpected).map(([k, v]) => `  ${k.padEnd(18)} ${pct(v)}`),
     `Build breaks ${t.buildBreaks}`,
     `Errors       ${t.errors}`,
-    `Cost         ${usd(t.costUsd)} total`,
+    // Cost is priced from the recorded tokens, so it's the same replayed or
+    // live; spent is what this run paid, 0 when replayed (#17).
+    `Cost         ${usd(t.costUsd)} at current prices` +
+      (report.spentUsd === undefined ? '' : `, ${usd(report.spentUsd)} spent`),
     `Latency      p50 ${t.latencyMs.p50}ms, p95 ${t.latencyMs.p95}ms, max ${t.latencyMs.max}ms`,
   ];
   const failures = report.cases.filter((r) => !r.pass && r.notes.length > 0);
