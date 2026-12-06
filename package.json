@@ -18,6 +18,7 @@
     "evals": "npm run evals -w @curbcut/evals --",
     "evals:save": "npm run evals:save -w @curbcut/evals --",
     "evals:compare": "npm run evals:compare -w @curbcut/evals --",
+    "evals:gate": "npm run evals:gate -w @curbcut/evals --",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "format": "prettier --write .",

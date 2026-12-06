@@ -58,6 +58,18 @@ export const RunReport = z.strictObject({
    * Optional so older reports still parse; a report without it can't be saved.
    */
   spentUsd: z.number().nonnegative().optional(),
+  /**
+   * Set when the run stopped at its tier's cost cap (#17). Only the cases run
+   * are in `cases`; the rest weren't attempted. An incomplete run is reported,
+   * not failed: the gates don't judge it, and it can't be saved as a baseline.
+   */
+  incomplete: z
+    .strictObject({
+      reason: z.string().min(1),
+      casesRun: z.int().nonnegative(),
+      casesPlanned: z.int().nonnegative(),
+    })
+    .optional(),
   totals: RunTotals,
   cases: z.array(CaseRecord),
 });
@@ -168,6 +180,10 @@ export function summaryLines(report: RunReport): string[] {
       (report.spentUsd === undefined ? '' : `, ${usd(report.spentUsd)} spent`),
     `Latency      p50 ${t.latencyMs.p50}ms, p95 ${t.latencyMs.p95}ms, max ${t.latencyMs.max}ms`,
   ];
+  if (report.incomplete) {
+    const { reason, casesRun, casesPlanned } = report.incomplete;
+    out.push(`INCOMPLETE   ${casesRun} of ${casesPlanned} cases run: ${reason}`);
+  }
   const failures = report.cases.filter((r) => !r.pass && r.notes.length > 0);
   if (failures.length > 0) {
     out.push('', 'Failures:');
