@@ -139,7 +139,7 @@ export function compareRuns(base: RunReport, head: RunReport): RunComparison {
 
 const signed = (n: number, digits = 0) => `${n > 0 ? '+' : ''}${n.toFixed(digits)}`;
 
-function formatValue(unit: Metric['unit'], v: number | null): string {
+export function formatValue(unit: Metric['unit'], v: number | null): string {
   if (v === null) return 'n/a';
   switch (unit) {
     case 'rate':
@@ -153,7 +153,7 @@ function formatValue(unit: Metric['unit'], v: number | null): string {
   }
 }
 
-function formatDelta(unit: Metric['unit'], d: number | null): string {
+export function formatDelta(unit: Metric['unit'], d: number | null): string {
   if (d === null) return '';
   if (d === 0) return '0';
   switch (unit) {

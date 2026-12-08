@@ -120,4 +120,14 @@ describe('summaryLines', () => {
   it('leaves spent out when the report has none', () => {
     expect(costLine(report())).toBe('Cost         $0.1700 at current prices');
   });
+
+  it('says when a run stopped at its cost cap (#17)', () => {
+    const r = {
+      ...report(1),
+      incomplete: { reason: 'stopped at the $1.00 cost cap', casesRun: 1, casesPlanned: 15 },
+    };
+    expect(summaryLines(r)).toContain(
+      'INCOMPLETE   1 of 15 cases run: stopped at the $1.00 cost cap',
+    );
+  });
 });

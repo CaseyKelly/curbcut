@@ -231,7 +231,7 @@ A fix case passes when (a), (b), and (c) all pass and the judge gives 3 or more 
 | Smoke  | About 15 cases tagged `smoke` | PRs touching `packages/agent/**` or prompts    | $1 per run |
 | Full   | All 50+                       | Weekly cron, manual dispatch, before a release | $3 per run |
 
-The runner stops when it hits its cap and reports the run as incomplete, not failed. The dollar caps are placeholders until M1 measures the real cost per case.
+The runner stops when it hits its cap and reports the run as incomplete, not failed. The dollar caps are placeholders until M1 measures the real cost per case. In the runner, a tier is `--tag smoke` (or every case) with `--max-spend <usd>`: no new case starts once the run has spent the cap, so a run can pass it by one case's spend, and the report records `incomplete` with how many cases ran. `npm run evals:gate` checks a report against the thresholds above and writes the PR comment: the verdict, each gate, and the diff against a base run (a report, a stored run, or `main`) by metric, by category and case by case. It exits 1 when a blocking gate fails and 0 for an incomplete run, whose gates cover only the cases that ran and don't block. An incomplete run is still saved, because its spend counts toward the monthly budget; keeping it out of the main baseline is open (#17). (#17)
 
 **Tracking over time.** Every live run writes to `eval_runs` and `eval_results`. The CI job posts a PR comment showing the score diff against main, broken out by category. A `/evals` page in the app charts each metric over time and compares any two runs case by case ([spec](evals-page.md)). That comparison is how a prompt change gets accepted or rejected.
 
@@ -366,6 +366,7 @@ Open questions to settle during the build:
 - [ ] Is $20/month enough once the full eval tier runs weekly? M1 measures the real cost per case, and we'll decide by M2.
 - [x] Where do repo-mode eval cases (M3, #25) keep their source? Settled in #47: `input/` holds only the case's one file, and repo-mode cases point `sourceFiles` into `fixtures/sample-site` (see [Eval design](#eval-design)).
 - [ ] Which model for the fixer? We start with Sonnet 5.5 and let the M2 evals check whether Haiku 5.5 is good enough.
+- [ ] Where does CI get the main baseline (#17)? `evals:compare main` reads the latest main run from `eval_runs`, but CI's database is thrown away after each job. Either CI saves and reads runs in a persistent database (a second secret), or it compares against the report from main's latest run kept as a workflow artifact. Related: an incomplete run is saved so its spend counts, so `eval_runs` needs a way to keep it out of the baseline.
 
 ## Keeping this plan current
 
