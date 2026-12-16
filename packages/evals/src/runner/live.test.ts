@@ -2,10 +2,19 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
-import { MODELS, createMemoryLedger, createProvider, proposeFix } from '@curbcut/agent';
+import {
+  BudgetExceededError,
+  ReplayMissError,
+  MODELS,
+  createMemoryLedger,
+  createProvider,
+  proposeFix,
+} from '@curbcut/agent';
 import { PatchProposal } from '@curbcut/core';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { validateDataset } from '../dataset/dataset';
+import { judgeFix, judgeInput } from '../scorers/judge';
+import { createEvalLLM } from './llm';
 import { liveFixer } from './live';
 
 const root = new URL('../../dataset/', import.meta.url).pathname;
@@ -32,7 +41,7 @@ const goodAnswer = {
   ],
   confidence: 0.9,
 };
-const reply = (answer: object = badAnswer): Anthropic.Message =>
+const reply = (answer: unknown = badAnswer): Anthropic.Message =>
   ({
     id: 'm',
     type: 'message',
@@ -77,6 +86,56 @@ describe('liveFixer', () => {
     expect(r.costUsd).toBeCloseTo(2 * (0.004 + 0.003));
   });
 
+  describe('with the judge', () => {
+    const judging = () => judgeInput(c, input, '--- a\n+++ b\n');
+    const live = async () => {
+      vi.stubEnv('LLM_MODE', 'live');
+      vi.stubEnv('DATABASE_URL', '');
+      vi.stubEnv('ANTHROPIC_API_KEY', 'test');
+      vi.stubEnv('LLM_MONTHLY_BUDGET_USD', '0.05');
+      return liveFixer({ runId: 'eval', recordingsDir: recordings });
+    };
+    const usage = (costUsd: number) => ({
+      runId: 'eval',
+      model: MODELS.sonnet,
+      inputTokens: 1,
+      outputTokens: 1,
+      costUsd,
+      recordedCostUsd: costUsd,
+    });
+
+    it("stops the judge once the fixer's spend reaches the budget", async () => {
+      const fixer = await live();
+      await fixer.ledger.record(usage(0.05));
+      const send = vi.fn(() => Promise.resolve(reply({ score: 5, reason: 'r' })));
+      const { provider, context } = createEvalLLM({ ledger: fixer.ledger, send });
+      await expect(judgeFix(provider, judging(), context)).rejects.toBeInstanceOf(
+        BudgetExceededError,
+      );
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("charges the judge's calls where the fixer's guard sees them", async () => {
+      const fixer = await live();
+      const send = () => Promise.resolve(reply({ score: 5, reason: 'r' }));
+      const { provider, context } = createEvalLLM({ ledger: fixer.ledger, send });
+      const judged = await judgeFix(provider, judging(), context);
+      expect(judged.costUsd).toBeGreaterThan(0);
+      expect(await fixer.ledger.monthToDateSpendUsd()).toBeCloseTo(judged.costUsd);
+    });
+
+    it('replays the judge too under --replay, whatever LLM_MODE says', async () => {
+      // LLM_MODE says live and there's a key, so only the forced mode keeps this free.
+      const fixer = await live();
+      vi.stubEnv('LLM_RECORDINGS_DIR', recordings);
+      const send = vi.fn(() => Promise.resolve(reply({ score: 5, reason: 'r' })));
+      const { provider, context } = createEvalLLM({ ledger: fixer.ledger, mode: 'replay', send });
+      expect(provider.mode).toBe('replay');
+      await expect(judgeFix(provider, judging(), context)).rejects.toBeInstanceOf(ReplayMissError);
+      expect(send).not.toHaveBeenCalled();
+    });
+  });
+
   it('serves a recorded fix through a forced replay, with nothing spent (#13)', async () => {
     // Record through the provider's real record path, with a stub in place of the API.
     const dir2 = mkdtempSync(join(tmpdir(), 'live-fixer-hit-'));
@@ -108,6 +167,13 @@ describe('liveFixer', () => {
     } finally {
       rmSync(dir2, { recursive: true, force: true });
     }
+  });
+
+  it('uses its own recordings when LLM_RECORDINGS_DIR is empty, as .env.example leaves it', async () => {
+    vi.stubEnv('LLM_RECORDINGS_DIR', '');
+    vi.stubEnv('DATABASE_URL', '');
+    const fixer = await liveFixer({ runId: 'eval', recordingsDir: recordings, mode: 'replay' });
+    expect(fixer.llmMode).toBe('replay');
   });
 
   it('replays when asked to, whatever LLM_MODE says (#13)', async () => {
