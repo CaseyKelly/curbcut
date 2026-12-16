@@ -75,7 +75,9 @@ export const RunReport = z.strictObject({
   /**
    * Set when the run stopped at its tier's cost cap (#17). Only the cases run
    * are in `cases`; the rest weren't attempted. An incomplete run is reported,
-   * not failed: the gates don't judge it, and it can't be saved as a baseline.
+   * not failed, unless it broke a build or ran no cases (gates.ts). It's still
+   * saved, so its spend counts, and nothing yet keeps it out of the main
+   * baseline: `toRows` drops this field (open question in the plan).
    */
   incomplete: z
     .strictObject({

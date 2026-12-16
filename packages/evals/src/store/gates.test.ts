@@ -51,7 +51,7 @@ describe('checkGates', () => {
   it('fails a drop of more than 5 points against main, and allows 5', () => {
     const main = run(10);
     expect(
-      gate(checkGates(run(9), { comparison: compareRuns(main, run(9)) }), 'Drop versus main'),
+      gate(checkGates(run(9), { comparison: compareRuns(main, run(9)) }), 'Drop versus base'),
     ).toMatchObject({ ok: false, actual: '-10.0 pts' });
     const twenty = (passing: number) =>
       report(
@@ -60,14 +60,28 @@ describe('checkGates', () => {
         ),
       );
     const check = checkGates(twenty(19), { comparison: compareRuns(twenty(20), twenty(19)) });
-    expect(gate(check, 'Drop versus main')).toMatchObject({ ok: true, actual: '-5.0 pts' });
+    expect(gate(check, 'Drop versus base')).toMatchObject({ ok: true, actual: '-5.0 pts' });
   });
 
-  it('has nothing to judge for the drop without a main run', () => {
-    expect(gate(checkGates(run(10)), 'Drop versus main')).toMatchObject({
+  it('has nothing to judge for the drop without a base run', () => {
+    expect(gate(checkGates(run(10)), 'Drop versus base')).toMatchObject({
       ok: null,
-      actual: 'no main run to compare',
+      actual: 'no base run to compare',
     });
+  });
+
+  it('has nothing to judge for the drop when no cases are shared', () => {
+    const other = report([record('x')]);
+    const check = checkGates(run(10), { comparison: compareRuns(other, run(10)) });
+    expect(gate(check, 'Drop versus base')).toMatchObject({
+      ok: null,
+      actual: 'no cases in common with the base',
+    });
+  });
+
+  it('shows no drop as 0', () => {
+    const check = checkGates(run(10), { comparison: compareRuns(run(10), run(10)) });
+    expect(gate(check, 'Drop versus base')).toMatchObject({ ok: true, actual: '0' });
   });
 
   it('only warns when spend passes the cap', () => {
@@ -76,11 +90,32 @@ describe('checkGates', () => {
     expect(check.verdict).toBe('pass');
   });
 
-  it('reports a run stopped at its cap as incomplete, not failed (#17)', () => {
+  const capped = { reason: 'stopped at the $1.00 cost cap', casesRun: 10, casesPlanned: 15 };
+
+  it('reports a capped run as incomplete, with its rate gates only warning (#17)', () => {
+    const check = checkGates(report(run(6).cases, { incomplete: capped }));
+    expect(gate(check, 'Pass rate')).toMatchObject({ ok: false, blocks: false });
+    expect(check.verdict).toBe('incomplete');
+  });
+
+  it('still fails a capped run on a build break (#17)', () => {
     const r = report([record('a', { scores: { ...ok, buildSafe: false }, pass: false })], {
-      incomplete: { reason: 'stopped at the $1.00 cost cap', casesRun: 1, casesPlanned: 15 },
+      incomplete: capped,
     });
-    expect(checkGates(r).verdict).toBe('incomplete');
+    const check = checkGates(r);
+    expect(gate(check, 'Build breaks')).toMatchObject({ ok: false, blocks: true });
+    expect(check.verdict).toBe('fail');
+  });
+
+  it('fails a run with no cases, capped or not (#17)', () => {
+    const none = report([], { incomplete: { ...capped, casesRun: 0 } });
+    expect(gate(checkGates(none), 'Pass rate')).toMatchObject({
+      ok: false,
+      blocks: true,
+      actual: 'no cases ran',
+    });
+    expect(checkGates(none).verdict).toBe('fail');
+    expect(checkGates(report([])).verdict).toBe('fail');
   });
 });
 
@@ -107,7 +142,9 @@ describe('prComment', () => {
     });
     expect(body.startsWith(COMMENT_MARKER)).toBe(true);
     expect(body).toContain('## Evals (smoke tier): failed');
-    expect(body).toContain('| Drop versus main | ≤ 5 pts | -50.0 pts | ❌ blocks merge |');
+    expect(body).toContain('| Drop versus base | ≤ 5 pts | -50.0 pts | ❌ blocks merge |');
+    expect(body).toContain('### Against main (abc1234)');
+    expect(body).toContain('| Metric | Base | This PR | Change |');
     expect(body).toContain('| aria | 1/1 | 0/1 | -100.0 pts |');
     expect(body).toContain('- **regressed** `b`: (a) resolved: true -> false');
   });

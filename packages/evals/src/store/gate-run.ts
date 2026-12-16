@@ -6,10 +6,11 @@
 // --base is the run to compare against for the drop gate and the score diff:
 // a report file, a stored run's id, or `main` for the latest main run with the
 // report's dataset version (needs DATABASE_URL). Without it, the drop gate
-// has nothing to judge. Exits 1 when a blocking gate fails, 0 when the run
-// passes or is incomplete (stopped at its cost cap), 2 on bad arguments.
+// has nothing to judge. Exits 1 when a blocking gate fails (a capped run
+// still fails on a build break or when no cases ran), 0 when the run passes
+// or is incomplete (stopped at its cost cap), 2 on bad arguments.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { Db } from '@curbcut/db';
 import { RunReport } from '../runner/report.ts';
@@ -38,7 +39,8 @@ if (positionals.length !== 1) {
   );
 }
 const maxSpendUsd = values['max-spend'] === undefined ? undefined : Number(values['max-spend']);
-if (maxSpendUsd !== undefined && !(maxSpendUsd >= 0)) {
+// `Number('')` is 0, so an empty value has to be caught by hand.
+if (maxSpendUsd !== undefined && (values['max-spend']!.trim() === '' || !(maxSpendUsd >= 0))) {
   fail(`--max-spend must be a number of dollars, not ${values['max-spend']}`);
 }
 
@@ -54,7 +56,10 @@ const head = readReport(positionals[0]!);
 
 /** The base run and its label, from a file or the database. */
 async function loadBase(arg: string): Promise<{ label: string; report: RunReport } | undefined> {
-  if (existsSync(resolve(cwd, arg))) return { label: arg, report: readReport(arg) };
+  if (existsSync(resolve(cwd, arg))) return { label: basename(arg), report: readReport(arg) };
+  if (!process.env.DATABASE_URL) {
+    fail(`No report file called ${arg}, and DATABASE_URL isn't set to look up a stored run.`);
+  }
   // Imported only here, so a file-to-file check never needs a database.
   const { createDb } = await import('@curbcut/db');
   const { latestRun, loadRun } = await import('./runs.ts');

@@ -142,8 +142,10 @@ if (cases.length === 0) {
 }
 // A tier's cost cap (#17): no new case starts once the run has spent this
 // much. Checked between cases, so a run can pass it by one case's spend.
+// It counts the fixer's spend: --judge runs after every fix and isn't capped.
 const maxSpend = values['max-spend'] === undefined ? undefined : Number(values['max-spend']);
-if (maxSpend !== undefined && !(maxSpend >= 0)) {
+// `Number('')` is 0, so an empty value has to be caught by hand.
+if (maxSpend !== undefined && (values['max-spend']!.trim() === '' || !(maxSpend >= 0))) {
   console.error(`--max-spend must be a number of dollars, not ${values['max-spend']}`);
   process.exit(2);
 }

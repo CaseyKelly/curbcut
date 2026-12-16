@@ -19,7 +19,7 @@ export interface Gate {
   name: string;
   threshold: string;
   actual: string;
-  /** Null when there's nothing to judge: no main run, no no-change cases, no cap. */
+  /** Null when there's nothing to judge: no base run, no no-change cases, no cap. */
   ok: boolean | null;
   /** A blocking gate fails the check; the others only warn. */
   blocks: boolean;
@@ -29,7 +29,10 @@ export interface Gate {
  * - `pass`: every blocking gate passed, or had nothing to judge.
  * - `fail`: a blocking gate failed.
  * - `incomplete`: the run stopped at its cost cap. It's reported, not failed,
- *   because the cases it skipped might have passed (plan, tiers).
+ *   because the cases it skipped might have passed (plan, tiers). So for an
+ *   incomplete run the rate gates only warn. Build breaks still block: more
+ *   cases can only add more. And a run with no cases fails, because it showed
+ *   nothing.
  */
 export type Verdict = 'pass' | 'fail' | 'incomplete';
 
@@ -42,8 +45,9 @@ const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
 
 /**
  * Checks `head` against the plan's gates. `comparison` is head against the
- * latest main run, for the drop gate; without one that gate has nothing to
- * judge. `maxSpendUsd` is the tier's cost cap, for the cost warning.
+ * base run (the latest main run in CI), for the drop gate; without one, or
+ * with no cases in common, that gate has nothing to judge. `maxSpendUsd` is
+ * the tier's cost cap, for the cost warning.
  */
 export function checkGates(
   head: RunReport,
@@ -51,29 +55,40 @@ export function checkGates(
 ): GateCheck {
   const t = head.totals;
   const noChange = t.byExpected.no_change_needed;
-  const drop = comparison?.metrics.find((m) => m.name === 'pass rate')?.delta ?? null;
+  const shared = comparison !== undefined && comparison.sharedCases > 0;
+  const drop = shared
+    ? (comparison.metrics.find((m) => m.name === 'pass rate')?.delta ?? null)
+    : null;
   const spent = head.spentUsd;
+  // A capped run's rates cover only the cases it ran, so they warn (#17).
+  const rateBlocks = !head.incomplete;
 
   const gates: Gate[] = [
     {
       name: 'Pass rate',
       threshold: `≥ ${pct(THRESHOLDS.passRate)}`,
-      actual: t.cases === 0 ? 'no cases' : `${pct(t.passRate)} (${t.passed}/${t.cases})`,
-      ok: t.cases === 0 ? null : t.passRate >= THRESHOLDS.passRate,
-      blocks: true,
+      actual: t.cases === 0 ? 'no cases ran' : `${pct(t.passRate)} (${t.passed}/${t.cases})`,
+      // No cases is a failure even for a capped run: it showed nothing (#17).
+      ok: t.cases === 0 ? false : t.passRate >= THRESHOLDS.passRate,
+      blocks: rateBlocks || t.cases === 0,
     },
     {
-      name: 'Drop versus main',
+      name: 'Drop versus base',
       threshold: `≤ ${THRESHOLDS.maxDropPoints} pts`,
-      actual: drop === null ? 'no main run to compare' : formatDelta('rate', drop) || '0',
+      actual: !comparison
+        ? 'no base run to compare'
+        : !shared
+          ? 'no cases in common with the base'
+          : formatDelta('rate', drop),
       ok: drop === null ? null : drop >= -THRESHOLDS.maxDropPoints,
-      blocks: true,
+      blocks: rateBlocks,
     },
     {
       name: 'Build breaks',
       threshold: String(THRESHOLDS.maxBuildBreaks),
       actual: String(t.buildBreaks),
       ok: t.buildBreaks <= THRESHOLDS.maxBuildBreaks,
+      // Blocks even a capped run: the skipped cases can't undo a break.
       blocks: true,
     },
     {
@@ -87,7 +102,7 @@ export function checkGates(
         !noChange || noChange.cases === 0
           ? null
           : noChange.passed / noChange.cases >= THRESHOLDS.noChangeAccuracy,
-      blocks: true,
+      blocks: rateBlocks,
     },
     {
       name: 'Spend',
@@ -105,10 +120,10 @@ export function checkGates(
     },
   ];
 
-  const verdict: Verdict = head.incomplete
-    ? 'incomplete'
-    : gates.some((g) => g.blocks && g.ok === false)
-      ? 'fail'
+  const verdict: Verdict = gates.some((g) => g.blocks && g.ok === false)
+    ? 'fail'
+    : head.incomplete
+      ? 'incomplete'
       : 'pass';
   return { verdict, gates };
 }
@@ -132,8 +147,9 @@ export function gateLines({ verdict, gates }: GateCheck): string[] {
 export const COMMENT_MARKER = '<!-- curbcut-evals -->';
 
 /**
- * The PR comment: the verdict, the gates, and the score diff against main by
- * metric, by category, and case by case. `baseLabel` names the main run.
+ * The PR comment: the verdict, the gates, and the score diff against the base
+ * run by metric, by category, and case by case. `baseLabel` names the base
+ * run: main's latest in CI, or a file or run id given to evals:gate.
  */
 export function prComment(
   head: RunReport,
@@ -159,7 +175,7 @@ export function prComment(
     const { casesRun, casesPlanned, reason } = head.incomplete;
     out.push(
       '',
-      `**Incomplete:** ${casesRun} of ${casesPlanned} cases ran (${reason}). The gates below cover only those cases and don't block merge.`,
+      `**Incomplete:** ${casesRun} of ${casesPlanned} cases ran (${reason}). The rate gates below cover only those cases, so they only warn; build breaks still block merge.`,
     );
   }
   out.push(
@@ -180,14 +196,14 @@ export function prComment(
     `${comparison.sharedCases} shared cases.` +
       (comparison.onlyInHead.length > 0 ? ` New here: ${comparison.onlyInHead.length}.` : ''),
     '',
-    '| Metric | main | This PR | Change |',
+    '| Metric | Base | This PR | Change |',
     '| --- | ---: | ---: | ---: |',
     ...comparison.metrics.map(
       (m) =>
         `| ${m.name} | ${formatValue(m.unit, m.base)} | ${formatValue(m.unit, m.head)} | ${formatDelta(m.unit, m.delta)} |`,
     ),
     '',
-    '| Category | main | This PR | Change |',
+    '| Category | Base | This PR | Change |',
     '| --- | ---: | ---: | ---: |',
     ...comparison.categories.map(
       (k) =>
