@@ -13,7 +13,8 @@
     "evals": "tsx --env-file-if-exists=../../.env src/runner/run.ts",
     "evals:calibrate": "tsx --env-file-if-exists=../../.env src/calibration/calibrate.ts",
     "evals:save": "tsx --env-file-if-exists=../../.env src/store/save-run.ts",
-    "evals:compare": "tsx --env-file-if-exists=../../.env src/store/compare-runs.ts"
+    "evals:compare": "tsx --env-file-if-exists=../../.env src/store/compare-runs.ts",
+    "evals:gate": "tsx --env-file-if-exists=../../.env src/store/gate-run.ts"
   },
   "dependencies": {
     "@curbcut/agent": "^0.0.0",

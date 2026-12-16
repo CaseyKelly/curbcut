@@ -8,6 +8,8 @@
 //   npm run evals -- --judge              also score fixes with the judge (LLM_MODE applies)
 //   npm run evals -- --replay             run proposeFix on recorded responses, for free
 //   npm run evals -- --case <id> ...      only these cases
+//   npm run evals -- --tag smoke          only cases with this tag (the smoke tier)
+//   npm run evals -- --max-spend <usd>    stop at this spend, reported as incomplete (#17)
 //   npm run evals -- --out <path>         where to write the report
 //
 // The judge is opt-in because it calls the model: in the default replay mode
@@ -57,6 +59,8 @@ const { values } = parseArgs({
     judge: { type: 'boolean', default: false },
     replay: { type: 'boolean', default: false },
     case: { type: 'string', multiple: true },
+    tag: { type: 'string' },
+    'max-spend': { type: 'string' },
     out: { type: 'string' },
   },
 });
@@ -129,7 +133,23 @@ if (unknown.length > 0) {
   console.error(`Unknown case(s): ${unknown.join(', ')}`);
   process.exit(2);
 }
-const cases = values.case ? allCases.filter((c) => values.case!.includes(c.case.id)) : allCases;
+const cases = allCases
+  .filter((c) => !values.case || values.case.includes(c.case.id))
+  .filter((c) => !values.tag || c.case.tags.includes(values.tag));
+if (cases.length === 0) {
+  console.error(`No cases match${values.tag ? ` the tag ${values.tag}` : ''}.`);
+  process.exit(2);
+}
+// A tier's cost cap (#17): no new case starts once the run has spent this
+// much. Checked between cases, so a run can pass it by one case's spend.
+// It counts the fixer's spend: --judge runs after every fix and isn't capped.
+const maxSpend = values['max-spend'] === undefined ? undefined : Number(values['max-spend']);
+// `Number('')` is 0, so an empty value has to be caught by hand.
+if (maxSpend !== undefined && (values['max-spend']!.trim() === '' || !(maxSpend >= 0))) {
+  console.error(`--max-spend must be a number of dollars, not ${values['max-spend']}`);
+  process.exit(2);
+}
+let incomplete: RunReport['incomplete'];
 
 /** A case on its way through the scorers. */
 type Work = {
@@ -155,6 +175,15 @@ const work: Work[] = [];
 /** Cases with no recording: under --replay, the recordings are stale (#17). */
 const replayMisses: string[] = [];
 for (const loaded of cases) {
+  const spent = work.reduce((sum, w) => sum + w.spentUsd, 0);
+  if (maxSpend !== undefined && spent >= maxSpend) {
+    incomplete = {
+      reason: `stopped at the $${maxSpend.toFixed(2)} cost cap, $${spent.toFixed(4)} spent`,
+      casesRun: work.length,
+      casesPlanned: cases.length,
+    };
+    break;
+  }
   const { case: c, dir } = loaded;
   const input = readFileSync(join(dir, 'input', c.filePath), 'utf8');
   const w: Work = {
@@ -356,6 +385,7 @@ const report = RunReport.parse({
   llmMode,
   // The fixer's and the judge's real spend: what the budget counts once saved.
   spentUsd: work.reduce((sum, w) => sum + w.spentUsd + w.judgeSpentUsd, 0),
+  incomplete,
   totals: totals(records),
   cases: records,
 });
