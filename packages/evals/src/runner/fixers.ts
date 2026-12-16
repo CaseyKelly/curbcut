@@ -17,8 +17,11 @@ import { RunReport } from './report.ts';
 
 export type FixerResult = (
   | { proposal: unknown }
-  /** A failure the fixer can still give metrics for (a recorded error). */
-  | { error: string }
+  /**
+   * A failure the fixer can still give metrics for (a recorded error).
+   * `replayMiss`: the case has no recording, so its recordings are stale (#17).
+   */
+  | { error: string; replayMiss?: true }
 ) & {
   /**
    * What the case costs at current prices, scorer (e). In replay it's the
