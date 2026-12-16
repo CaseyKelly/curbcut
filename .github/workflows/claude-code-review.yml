@@ -1,0 +1,205 @@
+name: Claude Code Review
+
+# Reviews every PR with Matt Pocock's `code-review` skill
+# (https://github.com/mattpocock/skills) and posts the result as one PR
+# comment, via https://github.com/anthropics/claude-code-action. The skill
+# reviews the diff on two separate axes: Standards (this repo's documented
+# rules plus a code-smell baseline) and Spec (does it do what the PR/issue
+# asked for, and does it match docs/project-plan.md). It's advice alongside
+# the other person's review, not a replacement for it.
+#
+# Authenticates with the repo owner's Claude Max subscription through the
+# CLAUDE_CODE_OAUTH_TOKEN secret (made with `claude setup-token`), so reviews
+# count against the subscription's usage limits, not the ANTHROPIC_API_KEY
+# budget the evals spend. Without the secret the job fails and no review is
+# posted.
+
+# Runs once per PR, not on every push: when it's opened as non-draft or
+# marked ready for review. To re-review after more pushes, add the
+# `claude-review` label; the job removes it afterwards so it can be added
+# again next time.
+on:
+  pull_request:
+    types: [opened, ready_for_review, labeled]
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  # Lets the Spec axis read issues the PR links to.
+  issues: read
+  # claude-code-action exchanges the GitHub OIDC token for the GitHub token it
+  # comments with.
+  id-token: write
+
+jobs:
+  review:
+    # Fork PRs don't get repo secrets (or an OIDC token), so the action can't
+    # authenticate them - skip rather than fail. Bot-authored PRs (Renovate,
+    # Dependabot) are skipped too: claude-code-action refuses non-human actors
+    # and fails the job, and dependency bumps aren't worth a spec/standards
+    # review anyway.
+    # Of the `labeled` events, only the `claude-review` label triggers a review.
+    if: >-
+      (github.event.action != 'labeled' || github.event.label.name == 'claude-review') &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.type != 'Bot'
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history so the skill can diff against the merge-base with
+          # the PR's base branch.
+          fetch-depth: 0
+
+      # Lets "Verify the review was posted" tell this run's comment from an
+      # older one. A minute early, in case the runner's clock is a little
+      # ahead of GitHub's, which timestamps the comment.
+      - name: Record start time
+        id: start
+        run: echo "at=$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      # The skill's plugin, at a commit we chose rather than whatever its repo's main is today:
+      # it runs with this job's PR write access and Claude token. The action only
+      # pins a marketplace given as a local path. To update, bump the commit and the date.
+      - name: Check out the code-review plugin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mattpocock/skills
+          # main on 2026-12-05
+          ref: f72828b1963140a33111a18bb3c4c64ebac305bc
+          path: .review-plugins/mattpocock-skills
+          persist-credentials: false
+
+      - name: Review with mattpocock-skills:code-review
+        id: review
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          plugin_marketplaces: ${{ github.workspace }}/.review-plugins/mattpocock-skills
+          plugins: mattpocock-skills@mattpocock
+          # A bare "/code-review" prompt doesn't work here: in headless mode
+          # an unresolved slash command exits with zero turns and the job
+          # still goes green. So the prompt asks for the skill in plain
+          # words (Claude loads it with the Skill tool), and the "Verify"
+          # steps below fail the job if Claude never actually ran.
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+            BASE BRANCH: origin/${{ github.event.pull_request.base.ref }}
+
+            Load the `mattpocock-skills:code-review` skill with the Skill tool
+            and follow it to review this pull request. The PR branch is
+            checked out in the working directory. You are running unattended
+            in CI, so never stop to ask a question; use these answers to the
+            questions the skill would otherwise ask:
+
+            - Fixed point: `origin/${{ github.event.pull_request.base.ref }}`
+              (diff with `git diff origin/${{ github.event.pull_request.base.ref }}...HEAD`).
+            - Issue tracker: GitHub issues on this repo. Read issues with
+              `gh issue view <n> --comments`; they carry acceptance criteria
+              and a milestone.
+            - Spec: the PR title and description (`gh pr view ${{ github.event.pull_request.number }}`)
+              plus any issues they or the commit messages reference, and
+              `docs/project-plan.md`. Flag any departure from the plan that
+              the PR doesn't also record in the plan. If none of these state
+              what the change is meant to do, skip the rest of the Spec axis
+              and say "no spec available".
+            - Standards sources: `CLAUDE.md`, `AGENTS.md` (especially "Rules
+              that matter"), `docs/project-plan.md` and
+              `docs/test-strategy.md`. Skip anything Prettier, ESLint or `tsc`
+              enforce (`npm run check`). Code under `fixtures/sample-site/src`
+              and `packages/evals/dataset` is deliberately broken fixture
+              data: don't flag its bugs, only a change there that leaves
+              `issues.manifest.json` or the dataset's `datasetVersion` out
+              of sync.
+
+            When the skill's report is ready, post it as one PR comment:
+            write it to `claude-review.md` with the Write tool, then run
+            `gh pr comment ${{ github.event.pull_request.number }} --body-file claude-review.md --edit-last --create-if-none`
+            so a re-review updates the same comment instead of adding a new
+            one. Start the comment with the heading `## Claude code review`
+            and the short SHA of HEAD. Only post that comment; don't reply
+            with the review as a chat message.
+
+            This run ends the moment you end your turn, and nothing wakes
+            you afterwards. So run every sub-agent in the foreground and wait
+            for its result (never `run_in_background`), and don't end your
+            turn until the comment is posted.
+          claude_args: |
+            --allowedTools "Skill,Agent,Task,Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git rev-parse:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*)"
+
+      # claude-code-action reports success even when Claude exits without
+      # doing anything, so fail loudly if the run used no turns. When the run
+      # errored, print just Claude's error message - the action hides its
+      # output (show_full_output would dump the whole transcript into these
+      # public logs), which otherwise leaves a failure with no cause.
+      - name: Verify Claude actually reviewed
+        if: always() && steps.review.outputs.execution_file != ''
+        env:
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+        run: |
+          result='[.. | objects | select(.type? == "result")] | last'
+          turns=$(jq "$result | .num_turns // 0" "$EXECUTION_FILE")
+          is_error=$(jq "$result | .is_error // false" "$EXECUTION_FILE")
+          echo "Claude used $turns turn(s), is_error=$is_error"
+          if [ "$is_error" = "true" ]; then
+            # The result text, else the last assistant message's text.
+            message=$(jq -r "
+              ($result | .result // empty | tostring),
+              ([.. | objects | select(.type? == \"assistant\")] | last
+                | [.message.content[]? | select(.type == \"text\") | .text] | join(\"\\n\"))
+              | select(. != \"\")" "$EXECUTION_FILE" | head -c 2000)
+            echo "::error::Claude run failed: ${message:-no error message in the execution file}"
+            exit 1
+          fi
+          if [ "$turns" -eq 0 ]; then
+            echo "::error::Claude exited without running (0 turns) - no review was posted"
+            exit 1
+          fi
+
+      # A run can also stop partway with turns used and no error (e.g. it
+      # ended its turn while sub-agents were still working), so the real
+      # check is that this run posted or updated the review comment. Only
+      # when Claude ran at all: the action skips itself (no execution file)
+      # on a PR that changes this workflow, since it only runs the version
+      # on main, and that PR can't be reviewed this way. On a miss, print
+      # Claude's last message, the only clue to why.
+      - name: Verify the review was posted
+        if: success() && steps.review.outputs.execution_file != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STARTED_AT: ${{ steps.start.outputs.at }}
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+        run: |
+          posted=$(gh api --paginate \
+            "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments?per_page=100" \
+            --jq "[.[] | select((.body | startswith(\"## Claude code review\")) and .updated_at >= \"$STARTED_AT\")] | length" \
+            | awk '{ n += $1 } END { print n + 0 }')
+          echo "Review comments posted or updated since $STARTED_AT: $posted"
+          if [ "$posted" -eq 0 ]; then
+            message=$(jq -r '[.. | objects | select(.type? == "assistant")] | last
+              | [.message.content[]? | select(.type == "text") | .text] | join("\n")' \
+              "$EXECUTION_FILE" | head -c 2000)
+            echo "::error::Claude finished without posting the review comment. Its last message: ${message:-none}"
+            exit 1
+          fi
+
+      # Clear the re-review label (even if the review failed) so adding it
+      # again triggers a fresh review.
+      - name: Remove claude-review label
+        if: always() && github.event.action == 'labeled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh api -X DELETE
+          "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels/claude-review"
+          || true
